@@ -1,8 +1,6 @@
-# VaultBoss_Setup_guide
-
 # Serverless Telegram-to-Google-Drive Vault (Cloudflare Worker)
 
-A lightweight, serverless personal document vault and voice assistant running entirely on **Cloudflare Workers** (free tier). Send PDFs, Markdown files, notes, photos, or voice messages to a private Telegram bot—the Worker transcribes audio, extracts document text, classifies files against your own Markdown ruleset, files them into structured Google Drive folders, updates Markdown database tables, and answers natural-language queries over your files.
+A lightweight, single-user serverless document vault and voice assistant running entirely on **Cloudflare Workers** (free tier). Send PDFs, Markdown files, notes, photos, or voice messages to your private Telegram bot—the Worker transcribes audio, extracts document text, classifies files against your own Markdown ruleset, files them into structured Google Drive folders, updates Markdown database tables, and maintains rolling multi-turn memory for follow-up commands.
 
 No VPS, local server, or Docker container required.
 
@@ -11,11 +9,12 @@ No VPS, local server, or Docker container required.
 ## Architecture Overview
 
 ```text
-Telegram (Text / Voice / PDF / Photo)
-   │  POST webhook (verified via X-Telegram-Bot-Api-Secret-Token + ALLOWED_USER_ID)
+Private Telegram Chat (Text / Voice / PDF / Photo)
+   │  POST webhook (verified via X-Telegram-Bot-Api-Secret-Token + private chat ALLOWED_USER_ID)
    ▼
 Cloudflare Worker (`src/index.js`)
-   ├─ Instant Commands (`/seedrules`, `/setrules`, `/rules`, `/index`) ──► Google Drive API (< 1.5s)
+   ├─ Instant Commands (`/init`, `/seedrules`, `/setrules`, `/rules`, `/index`, `/status`, `/clear`)
+   ├─ Single-Owner Edge Cache (`CHAT_KV`) ──► Caches OAuth token, root & folder IDs, tree & 8-turn memory
    ├─ Voice Notes (`msg.voice`) ──► Groq Whisper (`whisper-large-v3-turbo`)
    │                                  └─ Fallback: Cloudflare Workers AI Whisper (`env.AI`)
    ├─ Text Extraction ──► Cloudflare Workers AI (`env.AI.toMarkdown`) for PDFs/Docs
@@ -26,11 +25,13 @@ Cloudflare Worker (`src/index.js`)
         4. Cloudflare Workers AI (`@cf/meta/llama-3.3-70b-instruct-fp8-fast`)
    │
    ▼
-Google Drive (`Jarvis_Vault/` via `drive.file` OAuth scope)
-   ├── 00_Canonical/
+Google Drive (`Personal_Vault/` via `drive.file` OAuth scope)
+   ├── 00_Core/
    │    └── _System_Instructions.md   (Your custom filing & behavior rules)
    ├── 00_Databases/
-   │    └── *.md                      (Auto-appended Markdown tables)
+   │    ├── Certificates_DB.md        (Auto-appended certificate records)
+   │    ├── Projects_DB.md            (Auto-appended project artifacts)
+   │    └── Notes_Tracker.md          (Auto-appended reference notes)
    ├── 01_Projects/
    ├── 02_Reference/
    ├── 03_Inbox/
@@ -61,10 +62,11 @@ Google Drive (`Jarvis_Vault/` via `drive.file` OAuth scope)
 
 ---
 
-### Step 1: Create the Telegram Bot & Lock Down Access
+### Step 1: Create the Telegram Bot & Lock Down Single-User Access
 
 1. Open Telegram and message **[@BotFather](https://t.me/BotFather)**:
    - Send `/newbot`, choose a display name and username, and copy the **`BOT_TOKEN`**.
+   - *(Optional)* Send `/setjoingroups` to `@BotFather` and select **Disable** so the bot cannot be added to group chats.
 2. Get your numeric Telegram User ID (so the Worker ignores messages from anyone else):
    - Message **[@userinfobot](https://t.me/userinfobot)** (or **[@RawDataBot](https://t.me/RawDataBot)**) and copy your numeric `Id` (`ALLOWED_USER_ID`).
 3. Generate a random webhook secret (`TG_WEBHOOK_SECRET`) to verify incoming requests from Telegram:
@@ -76,7 +78,7 @@ Google Drive (`Jarvis_Vault/` via `drive.file` OAuth scope)
 
 ### Step 2: Configure Google Drive OAuth (`drive.file` Scope)
 
-Using the restricted `drive.file` scope ensures the Worker can only access folders and files it creates (`Jarvis_Vault`), keeping the rest of your Google Drive private.
+Using the restricted `drive.file` scope ensures the Worker can only access folders and files it creates (`Personal_Vault`), keeping the rest of your Google Drive private.
 
 1. Go to **[Google Cloud Console](https://console.cloud.google.com/)** and create a new project.
 2. Navigate to **APIs & Services → Library**, search for **Google Drive API**, and click **Enable**.
@@ -116,29 +118,41 @@ Configure any combination of the providers below (having 2+ enables automatic fa
 ### Step 4: Deploy via Cloudflare Dashboard
 
 1. Log in to **[Cloudflare Dashboard](https://dash.cloudflare.com/)** → **Compute (Workers) → Create → Create Worker**.
-2. Name the Worker (e.g., `jarvis-vault`) and click **Deploy**.
+2. Name the Worker (e.g., `telegram-drive-vault`) and click **Deploy**.
 3. Click **Edit code**, replace the default code with `src/index.js`, and click **Deploy**.
-4. Go to your Worker's **Settings → Bindings → Add → Workers AI**:
-   - Set **Variable name** to `AI` and save.
-5. Go to **Settings → Variables and Secrets → Add** (select **Secret** type for each) and add:
-   - `BOT_TOKEN`
-   - `ALLOWED_USER_ID`
-   - `TG_WEBHOOK_SECRET`
-   - `GOOGLE_CLIENT_ID`
-   - `GOOGLE_CLIENT_SECRET`
-   - `GOOGLE_REFRESH_TOKEN`
-   - `GROQ_API_KEY` *(optional if using Gemini/OpenRouter)*
-   - `GEMINI_API_KEY` *(optional)*
-   - `OPENROUTER_API_KEY` *(optional)*
+4. **Bind Workers AI (Required for PDF extraction & backup Whisper):**
+   - Go to **Settings → Bindings → Add → Workers AI**, set **Variable name** to `AI`, and save.
+5. **Bind Workers KV (Recommended for ~10 ms memory, folder ID locking & OAuth token caching):**
+   - Go to **Storage & Databases → KV → Create** and create a namespace named `TELEGRAM_VAULT_KV`.
+   - Return to your Worker → **Settings → Bindings → Add → KV Namespace**, set **Variable name** to `CHAT_KV`, select `TELEGRAM_VAULT_KV`, and save.
+   - *(If omitted, the Worker falls back to `.chat_history.json` in Google Drive automatically.)*
+6. **Add Environment Secrets:**
+   - Go to **Settings → Variables and Secrets → Add** (select **Secret** type) and add:
+     - `BOT_TOKEN`
+     - `ALLOWED_USER_ID`
+     - `TG_WEBHOOK_SECRET`
+     - `GOOGLE_CLIENT_ID`
+     - `GOOGLE_CLIENT_SECRET`
+     - `GOOGLE_REFRESH_TOKEN`
+     - `GROQ_API_KEY` *(optional if using Gemini/OpenRouter)*
+     - `GEMINI_API_KEY` *(optional)*
+     - `OPENROUTER_API_KEY` *(optional)*
+     - `VAULT_FOLDER_NAME` *(optional plain-text variable; defaults to `Personal_Vault`)*
+     - `VAULT_ROOT_ID` *(optional plain-text Google Drive folder ID; printed when you run `/init`)*
 
 #### Verify Worker Health
 Open `https://<your-worker-subdomain>.workers.dev/` in a browser. You should see JSON confirming all bindings and secrets are loaded:
 ```json
 {
-  "status": "Jarvis Vault Worker Online",
+  "status": "Telegram Drive Vault Online",
+  "mode": "single-owner-private",
+  "vault_folder": "Personal_Vault",
+  "explicit_root_id": false,
   "voice_enabled": true,
+  "memory_backend": "Cloudflare-KV",
   "config_check": {
     "AI_BINDING": true,
+    "CHAT_KV_BINDING": true,
     "BOT_TOKEN": true,
     "ALLOWED_USER_ID": true,
     "TG_WEBHOOK_SECRET": true,
@@ -152,20 +166,23 @@ Open `https://<your-worker-subdomain>.workers.dev/` in a browser. You should see
 
 ---
 
-### Step 5: Register the Telegram Webhook
+### Step 5: Register the Telegram Webhook & Bootstrap the Vault
 
-Run this `curl` command once (replacing `<BOT_TOKEN>`, `<YOUR_WORKER_URL>`, and `<TG_WEBHOOK_SECRET>`):
+1. Run this `curl` command once (replacing `<BOT_TOKEN>`, `<YOUR_WORKER_URL>`, and `<TG_WEBHOOK_SECRET>`):
+   ```bash
+   curl -X POST "[https://api.telegram.org/bot](https://api.telegram.org/bot)<BOT_TOKEN>/setWebhook" \
+     -H "Content-Type: application/json" \
+     -d '{
+       "url": "https://<your-worker-subdomain>.workers.dev/",
+       "secret_token": "<TG_WEBHOOK_SECRET>"
+     }'
+   ```
+   Expected response: `{"ok":true,"result":true,"description":"Webhook was set"}`.
 
-```bash
-curl -X POST "[https://api.telegram.org/bot](https://api.telegram.org/bot)<BOT_TOKEN>/setWebhook" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "url": "https://<your-worker-subdomain>.workers.dev/",
-    "secret_token": "<TG_WEBHOOK_SECRET>"
-  }'
-```
-
-Expected response: `{"ok":true,"result":true,"description":"Webhook was set"}`.
+2. **Initialize Your Empty Google Drive Vault:**
+   - Open your private chat with the bot in Telegram and send **`/init`** (or say `"initialize the vault"`).
+   - The bot will create the root folder, all taxonomy subfolders (`00_Core`, `00_Databases`, `01_Projects`, `02_Reference`, `03_Inbox`), `_System_Instructions.md`, `_Vault_Index.md`, and empty Markdown database tables—then reply with your `VAULT_ROOT_ID` and a clickable Drive link.
+   - *(Optional)* Copy the printed `VAULT_ROOT_ID` into Cloudflare **Settings → Variables and Secrets** so the Worker is permanently pinned to that exact Drive folder ID.
 
 ---
 
@@ -173,16 +190,19 @@ Expected response: `{"ok":true,"result":true,"description":"Webhook was set"}`.
 
 | Input / Command | Behavior |
 | :--- | :--- |
-| `/seedrules` | Creates `Jarvis_Vault/00_Canonical/_System_Instructions.md` with the default taxonomy and routing rules (< 1.5s, 0 LLM calls). |
-| `/setrules <markdown>` | Overwrites `00_Canonical/_System_Instructions.md` with your custom rules. |
+| `/init` *(or `"initialize the vault"`)* | Idempotently bootstraps the root vault folder, taxonomy directories, `_System_Instructions.md`, `_Vault_Index.md`, and Markdown DB tables, and warms `CHAT_KV`. Safe to re-run without overwriting existing files. |
+| `/seedrules` | Overwrites `00_Core/_System_Instructions.md` with the default template (< 1.5s, 0 LLM calls). |
+| `/setrules <markdown>` | Overwrites `00_Core/_System_Instructions.md` with your custom rules and refreshes the edge cache. |
 | `/rules` | Prints your active `_System_Instructions.md` in Telegram. |
 | `/index` | Prints `_Vault_Index.md` (every filed document and its Drive link). |
-| **Send a PDF / MD / TXT / Photo** | Extracts text, classifies against `_System_Instructions.md`, renames to `YYYY-MM_Title.ext`, uploads to Drive, updates `00_Databases/*.md`, and logs a link in `_Vault_Index.md`. Add an optional caption to override routing. |
-| **Send a Voice Note** | Transcribes audio via Whisper and executes the spoken question, database update, or file move command. |
-| **Send a Text Question** | Searches the vault tree, reads relevant Markdown tables or PDFs, and replies with direct answers and clickable Drive links. |
+| `/status` | Displays folder/file counts, root folder ID, active memory backend, and cache health (< 1s, 0 LLM calls). |
+| `/clear` *(or `/reset`)* | Clears the rolling multi-turn conversation memory. |
+| **Send Single or Batch Files / Photos** | Extracts text, classifies against `_System_Instructions.md`, renames to `YYYY-MM_Title.ext`, uploads to Drive with duplicate-folder reconciliation, updates `00_Databases/*.md`, and logs links in `_Vault_Index.md`. |
+| **Send a Voice Note** | Transcribes audio via Whisper and executes the spoken command, question, or database update. |
+| **Send a Text Question / Follow-Up** | Uses rolling 8-turn memory (plus swipe-replies) to answer questions, read files, update Markdown tables, or move/rename files. |
 
 ---
 
 ## Customizing Your Rules (`_System_Instructions.md`)
 
-Everything the classifier and assistant do is governed by `Jarvis_Vault/00_Canonical/_System_Instructions.md`. After running `/seedrules`, open that file directly in Google Drive (or send `/setrules ...` in Telegram) to define your own folders, naming formats, Markdown database schemas, and response preferences.
+Everything the classifier and assistant do is governed by `00_Core/_System_Instructions.md`. After running `/init`, open that file directly in Google Drive (or send `/setrules ...` in Telegram) to define your own folders, naming formats, Markdown database schemas, and response preferences.

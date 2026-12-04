@@ -1,44 +1,91 @@
 const clean = (v) => String(v || "").trim();
 
-const DEFAULT_SYSTEM_INSTRUCTIONS = `# Jarvis System Instructions
+const DEFAULT_SYSTEM_INSTRUCTIONS = `# Vault System Instructions
 
 ## 1. Communication & Response Style
 - Direct, concise, and factual. Skip filler intros, greetings, and closing fluff.
 - Always include clickable Google Drive links when citing files in the vault.
-- Never fabricate dates, scores, metrics, or file contents. If a record is missing from the vault, state that clearly.
+- Never fabricate dates, numbers, or file contents. If a record is missing from the vault, state that clearly.
 
-## 2. Strict Folder Taxonomy
-- \`00_Canonical/\` — Master resumes, transcripts, GRE/IELTS scorecards, core SOP drafts, \`_System_Instructions.md\`
-- \`00_Databases/\` — Structured Markdown tables (\`Certifications_DB.md\`, \`Projects_DB.md\`, \`Applications_Tracker.md\`, \`LOR_Tracker.md\`)
-- \`01_Projects/\` — Technical documentation, architecture specs, and papers (\`AgentShield\`, \`Doc_Verification\`, \`AdaniGreenPredictor\`, \`Hermes_Agent\`)
-- \`02_Applications/\` — Roadmaps, professor outreach drafts, LOR packets, internship trackers
-- \`03_Inbox/\` — Temporary unclassified items only
+## 2. Prerequisite System Folders (Reserved)
+- \`00_Core/\` — Reserved strictly for \`_System_Instructions.md\`, system configs, and core templates (do NOT dump certificates or general files here).
+- \`00_Databases/\` — Structured Markdown database tables (\`Certificates_DB.md\`, \`Projects_DB.md\`, \`Notes_Tracker.md\`, or new \`<Category>_DB.md\` tables).
 
-## 3. File Naming & Database Routing Rules
+## 3. Dynamic Category & Sub-Category Architecture
+- Organize all user files into a clean, 2-level human- and agent-navigable hierarchy outside \`00_Core/\` and \`00_Databases/\`:
+  - \`01_Certificates/<Domain>/\` — Course completions, hackathons, workshops, credentials (e.g., \`01_Certificates/Blockchain\`, \`01_Certificates/AI_and_ML\`, \`01_Certificates/Cybersecurity\`).
+  - \`02_Projects/<Project_Name>/\` — Project specs, architecture docs, reports, and deliverables.
+  - \`03_Reference/<Topic>/\` — Guides, articles, manuals, and saved reference material.
+  - \`04_<Category>/<Subcategory>/\` — Create a new numbered top-level category and subcategory automatically whenever a document belongs to a distinct domain (e.g., \`04_Finance/Receipts\`, \`04_Academic/Transcripts\`).
+- **Category Reuse Rule:** Always check existing folders in the vault first. If a semantically matching category or subcategory already exists, reuse that exact folder path instead of creating a near-duplicate.
+
+## 4. File Naming & Database Logging Rules
 - Format all uploaded filenames as \`YYYY-MM_Descriptive_Title.ext\` (preserve original extension).
-- Reuse existing folders in the taxonomy above rather than creating new top-level folders.
-- Certificates, mark sheets, or GRE/IELTS scorecards -> file in \`00_Canonical/\` and log a row in \`00_Databases/Certifications_DB.md\` (\`| Date | Title | Issuer | Key Details |\`).
-- Project reports, papers, or benchmarks -> file in \`01_Projects/<ProjectName>\` and log a row in \`00_Databases/Projects_DB.md\` (\`| Date | Project | Artifact | Key Metrics & Stack |\`).
-- Outreach drafts, internship trackers, or LOR docs -> file in \`02_Applications/\` and log a row in \`00_Databases/Applications_Tracker.md\` or \`00_Databases/LOR_Tracker.md\`.
-
-## 4. Academic, Career & MS Timeline Constraints
-- **Degree:** B.Tech in AI & ML at DJSCE (graduating May/June 2027).
-- **Jan–May 2027 Window:** Target only remote AI/ML engineering internships or remote faculty research assistantships (no college NOC available for on-site roles during final semester).
-- **Full-Time Role:** Deloitte Tech Assurance & Auditing starting June/July 2027 (1 year).
-- **Graduate Target:** MS in Computer Science / Artificial Intelligence for Fall 2028 intake (applications Oct–Dec 2027).
-- **LOR Strategy:** Prioritize professional LORs first (UpSolve Solutions LLP, Ivana Tech LLP); initiate academic LORs with DJSCE faculty after graduation in June 2027.
+- Certificates -> file in \`01_Certificates/<Domain>/\` and log a row in \`00_Databases/Certificates_DB.md\` (\`| Date | Title | Issuer | Category | Key Details |\`).
+- Project artifacts -> file in \`02_Projects/<Project_Name>/\` and log a row in \`00_Databases/Projects_DB.md\` (\`| Date | Project | Artifact | Summary |\`).
+- Reference material -> file in \`03_Reference/<Topic>/\` and log a row in \`00_Databases/Notes_Tracker.md\` (\`| Date | Topic | File | Summary |\`).
+- New dynamic categories -> file in \`04_<Category>/<Subcategory>/\` and log a row in \`00_Databases/<Category>_DB.md\`.
 `;
+
+// Prerequisite backbone folders created by /init; domain categories are created dynamically
+const PREREQUISITE_FOLDERS = ["00_Core", "00_Databases"];
+
+const SEED_FILES = [
+  {
+    folderPath: "00_Core",
+    filename: "_System_Instructions.md",
+    content: `${DEFAULT_SYSTEM_INSTRUCTIONS.trim()}\n`,
+  },
+  {
+    folderPath: "",
+    filename: "_Vault_Index.md",
+    content:
+      "# Vault Index\n\n| Date | File | Folder | Summary |\n| :--- | :--- | :--- | :--- |\n",
+  },
+  {
+    folderPath: "00_Databases",
+    filename: "Certificates_DB.md",
+    content:
+      "# Certificates DB\n\n| Date | Title | Issuer | Category | Key Details |\n| :--- | :--- | :--- | :--- | :--- |\n",
+  },
+  {
+    folderPath: "00_Databases",
+    filename: "Projects_DB.md",
+    content:
+      "# Projects DB\n\n| Date | Project | Artifact | Summary |\n| :--- | :--- | :--- | :--- |\n",
+  },
+  {
+    folderPath: "00_Databases",
+    filename: "Notes_Tracker.md",
+    content:
+      "# Notes Tracker\n\n| Date | Topic | File | Summary |\n| :--- | :--- | :--- | :--- |\n",
+  },
+];
+
+// Isolate-level caches for single-owner fast reuse across warm invocations
+let isolateTokenCache = { token: "", expiresAt: 0 };
+let isolateRootCache = { vaultKey: "", rootId: "" };
+const isolateFolderCache = new Map();
+const processedUpdates = new Set();
 
 export default {
   async fetch(request, env, ctx) {
+    const vaultName = clean(env.VAULT_FOLDER_NAME) || "Personal_Vault";
+    const explicitRootId = clean(env.VAULT_ROOT_ID);
+
     if (request.method === "GET") {
       return new Response(
         JSON.stringify(
           {
-            status: "Jarvis Vault Worker Online",
+            status: "Telegram Drive Vault Online",
+            mode: "single-owner-private",
+            vault_folder: vaultName,
+            explicit_root_id: Boolean(explicitRootId),
             voice_enabled: true,
+            memory_backend: env.CHAT_KV ? "Cloudflare-KV" : "Google-Drive-Fallback",
             config_check: {
               AI_BINDING: Boolean(env.AI),
+              CHAT_KV_BINDING: Boolean(env.CHAT_KV),
               BOT_TOKEN: Boolean(clean(env.BOT_TOKEN)),
               ALLOWED_USER_ID: Boolean(clean(env.ALLOWED_USER_ID)),
               TG_WEBHOOK_SECRET: Boolean(clean(env.TG_WEBHOOK_SECRET)),
@@ -76,34 +123,54 @@ export default {
       return new Response("Bad Request", { status: 400 });
     }
 
+    // Deduplicate Telegram webhook retries
+    if (update.update_id !== undefined) {
+      if (processedUpdates.has(update.update_id)) {
+        return new Response("OK", { status: 200 });
+      }
+      processedUpdates.add(update.update_id);
+      if (processedUpdates.size > 200) {
+        const oldest = processedUpdates.values().next().value;
+        processedUpdates.delete(oldest);
+      }
+    }
+
     const msg = update.message;
     if (!msg || !msg.from) {
       return new Response("OK", { status: 200 });
     }
 
-    if (clean(msg.from.id) !== clean(env.ALLOWED_USER_ID)) {
+    // Strict single-owner private chat lock
+    if (
+      msg.chat?.type !== "private" ||
+      clean(msg.from.id) !== clean(env.ALLOWED_USER_ID)
+    ) {
       return new Response("OK", { status: 200 });
     }
 
     const startedAt = Date.now();
     ctx.waitUntil(
-      runWithHardWatchdog(msg, env, startedAt, 25000).catch(async (err) => {
-        console.error("PIPELINE_ERROR:", err.message || err);
-        await tgSendHtml(
-          clean(env.BOT_TOKEN),
-          msg.chat.id,
-          `⚠️ <b>Execution Error:</b> <code>${escapeHtml(
-            String(err.message || err).slice(0, 700)
-          )}</code>`
-        );
-      })
+      runWithHardWatchdog(msg, env, vaultName, explicitRootId, startedAt, 25000).catch(
+        async (err) => {
+          console.error("PIPELINE_ERROR:", err.message || err);
+          await tgSendHtml(
+            clean(env.BOT_TOKEN),
+            msg.chat.id,
+            `⚠️ <b>Execution Error:</b> <code>${escapeHtml(
+              String(err.message || err).slice(0, 700)
+            )}</code>`
+          );
+        }
+      )
     );
 
     return new Response("OK", { status: 200 });
   },
 };
 
-async function runWithHardWatchdog(msg, env, startedAt, maxMs) {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function runWithHardWatchdog(msg, env, vaultName, explicitRootId, startedAt, maxMs) {
   let watchdogTimer;
   const timeoutPromise = new Promise((_, reject) => {
     watchdogTimer = setTimeout(() => {
@@ -118,19 +185,27 @@ async function runWithHardWatchdog(msg, env, startedAt, maxMs) {
   });
 
   try {
-    await Promise.race([handleTelegramMessage(msg, env, startedAt), timeoutPromise]);
+    await Promise.race([
+      handleOwnerMessage(msg, env, vaultName, explicitRootId, startedAt),
+      timeoutPromise,
+    ]);
   } finally {
     clearTimeout(watchdogTimer);
   }
 }
 
 // ============================================================================
-// CORE ORCHESTRATOR
+// SINGLE-OWNER CORE ORCHESTRATOR
 // ============================================================================
-async function handleTelegramMessage(msg, env, startedAt) {
+async function handleOwnerMessage(msg, env, vaultName, explicitRootId, startedAt) {
   const botToken = clean(env.BOT_TOKEN);
   const chatId = msg.chat.id;
   let text = (msg.text || msg.caption || "").trim();
+  const repliedText = (
+    msg.reply_to_message?.text ||
+    msg.reply_to_message?.caption ||
+    ""
+  ).trim();
   const fileObj = extractTelegramFile(msg);
   const voiceObj = extractTelegramVoice(msg);
 
@@ -145,6 +220,14 @@ async function handleTelegramMessage(msg, env, startedAt) {
   const updateStatus = async (html) => {
     if (statusId) await tgEditHtml(botToken, chatId, statusId, html);
   };
+
+  // Stagger concurrent batch uploads so KV caches warm before parallel Drive writes
+  if (msg.media_group_id) {
+    const slot = Number(msg.message_id || 0) % 8;
+    if (slot > 0) {
+      await sleep(slot * 600);
+    }
+  }
 
   // --------------------------------------------------------------------------
   // VOICE INPUT: Transcribe Telegram Voice Note -> Feed into Orchestrator
@@ -172,59 +255,110 @@ async function handleTelegramMessage(msg, env, startedAt) {
     );
   }
 
-  const token = await getGoogleAccessToken(env);
-  const rootId = await ensureVaultRoot(token);
+  const token = await getCachedGoogleAccessToken(env);
 
   // --------------------------------------------------------------------------
-  // FAST-PATH 1: Save System Instructions (/seedrules, /setrules, or pasted rules)
+  // FAST-PATH 0A: Initialize / Bootstrap Empty Vault (/init)
   // --------------------------------------------------------------------------
+  if (!fileObj && isInitVaultCommand(text)) {
+    await updateStatus(`🏗️ Initializing vault <code>${escapeHtml(vaultName)}</code>...`);
+    const summary = await initializeVaultStructure(env, token, vaultName, explicitRootId);
+    const createdLine =
+      summary.createdItems.length > 0
+        ? `\n✨ <b>Created:</b> <code>${escapeHtml(summary.createdItems.join(", "))}</code>`
+        : "";
+    const existingLine =
+      summary.existingItems.length > 0
+        ? `\n♻️ <b>Verified Existing:</b> <code>${escapeHtml(
+            summary.existingItems.join(", ")
+          )}</code>`
+        : "";
+
+    await updateStatus(
+      `✅ <b>Vault Backbone Initialized</b>\n` +
+        `📁 <b>Root:</b> <code>${escapeHtml(vaultName)}</code>\n` +
+        `🆔 <b>VAULT_ROOT_ID:</b> <code>${escapeHtml(summary.rootId)}</code>${createdLine}${existingLine}\n` +
+        `📂 <i>Category folders will be created automatically as you upload files.</i>\n` +
+        `🔗 <a href="${escapeHtml(summary.rootLink)}">Open Vault in Google Drive</a>`
+    );
+    return;
+  }
+
+  const rootId = await getCachedVaultRoot(env, token, vaultName, explicitRootId);
+
+  // --------------------------------------------------------------------------
+  // FAST-PATH 0B: Instant Utility Commands (< 1.5s, 0 LLM turns)
+  // --------------------------------------------------------------------------
+  if (!fileObj && /^\/(clear|reset)(@\w+)?$/i.test(text)) {
+    await clearOwnerHistory(env, token, rootId);
+    await updateStatus("🧹 <b>Conversation memory cleared.</b>");
+    return;
+  }
+
+  if (!fileObj && /^\/status(@\w+)?$/i.test(text)) {
+    const [tree, history] = await Promise.all([
+      getCachedVaultTree(env, token, rootId),
+      loadOwnerHistory(env, token, rootId),
+    ]);
+    const fileCount = tree.filter(
+      (f) => f.mimeType !== "application/vnd.google-apps.folder"
+    ).length;
+    const folderCount = tree.length - fileCount;
+    await updateStatus(
+      `📊 <b>Vault Status</b>\n` +
+        `📁 <b>Root:</b> <code>${escapeHtml(vaultName)}</code> (${folderCount} folders, ${fileCount} files)\n` +
+        `🆔 <b>Root ID:</b> <code>${escapeHtml(rootId)}</code>\n` +
+        `🧠 <b>Memory:</b> ${env.CHAT_KV ? "Cloudflare KV" : "Drive Fallback"} (${history.length} cached messages)\n` +
+        `⚡ <b>Elapsed:</b> ${Date.now() - startedAt}ms`
+    );
+    return;
+  }
+
   if (!fileObj && isSaveSystemInstructionsCommand(text)) {
-    await updateStatus("✍️ Saving <code>00_Canonical/_System_Instructions.md</code>...");
+    await updateStatus("✍️ Saving <code>00_Core/_System_Instructions.md</code>...");
     const rulesBody = extractSystemInstructionsBody(text);
-    const folderId = await ensureFolderPath(token, rootId, "00_Canonical");
+    const folderId = await ensureFolderPath(env, token, rootId, "00_Core");
     const saved = await upsertMarkdownFile(
       token,
       folderId,
       "_System_Instructions.md",
       rulesBody
     );
+    await invalidateVaultCaches(env, { rulesContent: rulesBody });
     await updateStatus(
       `✅ <b>System Instructions Saved</b>\n` +
-        `📁 <b>Path:</b> <code>00_Canonical/_System_Instructions.md</code>\n` +
+        `📁 <b>Path:</b> <code>00_Core/_System_Instructions.md</code>\n` +
         `🔗 <a href="${escapeHtml(saved.webViewLink)}">Open in Google Drive</a>`
     );
     return;
   }
 
-  // --------------------------------------------------------------------------
-  // FAST-PATH 2: Instant /rules and /index Commands (< 1.5s, 0 LLM turns)
-  // --------------------------------------------------------------------------
   if (!fileObj && /^\/rules(@\w+)?$/i.test(text)) {
-    const tree = await listVaultTree(token, rootId);
-    const rules = await readSystemInstructions(token, tree);
+    const tree = await getCachedVaultTree(env, token, rootId);
+    const rules = await getCachedSystemInstructions(env, token, tree);
     await sendLongReply(
       botToken,
       chatId,
       statusId,
-      rules || "No _System_Instructions.md found yet. Send /seedrules to create the default template."
+      rules || "No _System_Instructions.md found yet. Send /init to bootstrap the vault."
     );
     return;
   }
 
   if (!fileObj && /^\/index(@\w+)?$/i.test(text)) {
-    const tree = await listVaultTree(token, rootId);
+    const tree = await getCachedVaultTree(env, token, rootId);
     const index = await readVaultIndex(token, tree);
     await sendLongReply(
       botToken,
       chatId,
       statusId,
-      index || "_Vault_Index.md is currently empty."
+      index || "_Vault_Index.md is currently empty. Send /init to create it."
     );
     return;
   }
 
   // --------------------------------------------------------------------------
-  // BRANCH A: File Upload
+  // BRANCH A: File Upload (+ Dynamic Category Creation + Single-Owner Memory)
   // --------------------------------------------------------------------------
   if (fileObj) {
     await updateStatus(`📥 Downloading <code>${escapeHtml(fileObj.fileName)}</code>...`);
@@ -238,19 +372,23 @@ async function handleTelegramMessage(msg, env, startedAt) {
       env.AI
     );
 
-    await updateStatus("🗂️ Reading vault rules &amp; classifying file...");
-    const tree = await listVaultTree(token, rootId);
+    await updateStatus("🗂️ Determining category &amp; filing path...");
+    const tree = await getCachedVaultTree(env, token, rootId);
     const [indexContent, sysInstructions] = await Promise.all([
       readVaultIndex(token, tree),
-      readSystemInstructions(token, tree),
+      getCachedSystemInstructions(env, token, tree),
     ]);
+
+    const effectiveCaption = repliedText
+      ? `${text}\n[Context from replied message: ${repliedText.slice(0, 400)}]`.trim()
+      : text;
 
     const plan = await classifyAndPlanIngestion(
       env,
       fileObj.fileName,
       mimeType,
       extractedText,
-      text,
+      effectiveCaption,
       tree,
       indexContent,
       sysInstructions,
@@ -262,7 +400,7 @@ async function handleTelegramMessage(msg, env, startedAt) {
         plan.cleanFilename
       )}</code>...`
     );
-    const targetFolderId = await ensureFolderPath(token, rootId, plan.folderPath);
+    const targetFolderId = await ensureFolderPath(env, token, rootId, plan.folderPath);
     const uploaded = await uploadBinaryToDrive(
       token,
       targetFolderId,
@@ -273,7 +411,7 @@ async function handleTelegramMessage(msg, env, startedAt) {
 
     if (plan.dbFilename && plan.dbHeader && plan.dbRow) {
       await updateStatus(`📊 Updating <code>00_Databases/${escapeHtml(plan.dbFilename)}</code>...`);
-      const dbFolderId = await ensureFolderPath(token, rootId, "00_Databases");
+      const dbFolderId = await ensureFolderPath(env, token, rootId, "00_Databases");
       await appendRowToMarkdownDB(
         token,
         dbFolderId,
@@ -294,15 +432,32 @@ async function handleTelegramMessage(msg, env, startedAt) {
       indexRow
     );
 
+    await invalidateVaultCaches(env);
+
+    const prevHistory = await loadOwnerHistory(env, token, rootId);
+    await saveOwnerHistory(env, token, rootId, [
+      ...prevHistory,
+      {
+        role: "user",
+        content: text
+          ? `[Uploaded "${fileObj.fileName}" with note: "${text}"]`
+          : `[Uploaded "${fileObj.fileName}"]`,
+      },
+      {
+        role: "assistant",
+        content: `Filed "${fileObj.fileName}" at ${plan.folderPath}/${plan.cleanFilename} (file_id: ${uploaded.id}). Summary: ${plan.summary}. Link: ${uploaded.webViewLink}`,
+      },
+    ]);
+
     const dbLine = plan.dbFilename
       ? `\n📊 <b>DB Updated:</b> <code>00_Databases/${escapeHtml(plan.dbFilename)}</code>`
       : "";
 
     await updateStatus(
       `✅ <b>Filed Successfully</b>\n` +
-        `📁 <b>Path:</b> <code>${escapeHtml(plan.folderPath)}/${escapeHtml(
-          plan.cleanFilename
-        )}</code>\n` +
+        `📁 <b>Path:</b> <code>${escapeHtml(vaultName)}/${escapeHtml(
+          plan.folderPath
+        )}/${escapeHtml(plan.cleanFilename)}</code>\n` +
         `📝 <b>Summary:</b> ${escapeHtml(plan.summary)}${dbLine}\n` +
         `🔗 <a href="${escapeHtml(uploaded.webViewLink)}">Open in Google Drive</a>`
     );
@@ -310,51 +465,66 @@ async function handleTelegramMessage(msg, env, startedAt) {
   }
 
   // --------------------------------------------------------------------------
-  // BRANCH B: Natural Language Question / Task (Typed or Transcribed Voice)
+  // BRANCH B: Natural Language Question / Task (With Rolling Memory)
   // --------------------------------------------------------------------------
   if (!text) {
-    await updateStatus("Send any question, voice note, task, or drop a file/photo to organize it.");
+    await updateStatus("Send /init to set up an empty vault, or send a question, voice note, or file.");
     return;
   }
 
   if (!voiceObj) {
-    await updateStatus("🧠 Loading vault rules &amp; reasoning...");
+    await updateStatus("🧠 Loading vault rules &amp; memory...");
   }
 
-  const tree = await listVaultTree(token, rootId);
-  const [indexContent, sysInstructions] = await Promise.all([
+  const tree = await getCachedVaultTree(env, token, rootId);
+  const [indexContent, sysInstructions, priorHistory] = await Promise.all([
     readVaultIndex(token, tree),
-    readSystemInstructions(token, tree),
+    getCachedSystemInstructions(env, token, tree),
+    loadOwnerHistory(env, token, rootId),
   ]);
 
-  const systemPrompt = `You are Jarvis, a private personal vault assistant connected to the user's Google Drive ("Jarvis_Vault").
+  const compactTree = tree.map((f) => ({
+    id: f.id,
+    path: f.path,
+    type: f.mimeType === "application/vnd.google-apps.folder" ? "folder" : "file",
+    link: f.webViewLink,
+  }));
+
+  const systemPrompt = `You are a private single-user vault assistant connected to the owner's Google Drive ("${vaultName}").
 Current Date: ${new Date().toISOString().slice(0, 10)}
 
-SYSTEM INSTRUCTIONS (00_Canonical/_System_Instructions.md — STRICTLY FOLLOW THESE):
+SYSTEM INSTRUCTIONS (_System_Instructions.md — STRICTLY FOLLOW THESE):
 ${sysInstructions || "(No _System_Instructions.md found yet.)"}
 
-LIVE VAULT TREE (IDs, names, paths, links):
-${JSON.stringify(tree, null, 2)}
+LIVE VAULT TREE:
+${JSON.stringify(compactTree)}
 
 MASTER INDEX (_Vault_Index.md):
 ${indexContent || "(Vault is currently empty)"}
 
-CORE OPERATIONAL RULES:
-1. Follow the SYSTEM INSTRUCTIONS above on taxonomy, naming, tone, and constraints.
-2. Answer directly and concisely using verified facts from the vault. Include Google Drive links when referencing specific files.
-3. Call 'read_file' whenever you need exact details from a Markdown database, resume, or PDF before answering.
-4. Call 'write_markdown_file' to create or update Markdown databases, trackers, or notes.
-5. Call 'move_or_rename_file' if the user asks to relocate or rename an existing file in the vault.
-6. Never fabricate file contents, dates, or scores. If something is not in the vault, say so clearly.`;
+OPERATIONAL RULES:
+1. Follow SYSTEM INSTRUCTIONS above on taxonomy, dynamic category creation, naming, and tone.
+2. Use the prior conversation turns below to resolve follow-up references ("it", "that file", "rename it", "move the previous one", etc.).
+3. Answer directly and concisely using verified facts from the vault. Include Google Drive links when referencing specific files.
+4. Call 'read_file' whenever you need exact details from a Markdown database, document, or PDF before answering.
+5. Call 'write_markdown_file' to create or update Markdown databases, trackers, or notes.
+6. Call 'move_or_rename_file' if asked to relocate, categorize, or rename existing files in the vault.
+7. Never fabricate file contents, dates, or numbers. If a record is not in the vault, state that clearly.`;
+
+  const userTurnContent = repliedText
+    ? `[Replying to earlier message: "${repliedText.slice(0, 500)}"]\n\n${text}`
+    : text;
 
   const messages = [
     { role: "system", content: systemPrompt },
-    { role: "user", content: text },
+    ...priorHistory,
+    { role: "user", content: userTurnContent },
   ];
 
   const tools = getAgentTools();
   let finalReply = "";
   const completedActions = [];
+  let mutatedVault = false;
 
   for (let turn = 0; turn < 4; turn++) {
     if (Date.now() - startedAt > 21000) {
@@ -375,71 +545,81 @@ CORE OPERATIONAL RULES:
     messages.push(message);
 
     if (message.tool_calls && message.tool_calls.length > 0) {
-      const tc = message.tool_calls[0];
-      const args = safeJsonParse(tc.function.arguments) || {};
-      let toolOutput = "";
+      for (const tc of message.tool_calls) {
+        const args = safeJsonParse(tc.function.arguments) || {};
+        let toolOutput = "";
 
-      if (tc.function.name === "list_vault_files") {
-        await updateStatus(`🔍 Scanning vault tree (${escapeHtml(provider)})...`);
-        const freshTree = await listVaultTree(token, rootId);
-        toolOutput = JSON.stringify(freshTree);
-      } else if (tc.function.name === "read_file") {
-        const target = tree.find((f) => f.id === args.file_id);
-        await updateStatus(
-          `📖 Reading <code>${escapeHtml(target?.name || "file")}</code> (${escapeHtml(
-            provider
-          )})...`
-        );
-        toolOutput = await readDriveFileText(
-          token,
-          args.file_id,
-          target?.mimeType || "text/plain",
-          env.AI
-        );
-      } else if (tc.function.name === "write_markdown_file") {
-        await updateStatus(
-          `✍️ Saving <code>${escapeHtml(args.folder_path)}/${escapeHtml(
-            args.filename
-          )}</code> (${escapeHtml(provider)})...`
-        );
-        const folderId = await ensureFolderPath(token, rootId, args.folder_path);
-        const saved = await upsertMarkdownFile(
-          token,
-          folderId,
-          args.filename,
-          args.content
-        );
-        completedActions.push(`• Saved ${args.folder_path}/${args.filename}: ${saved.webViewLink}`);
-        toolOutput = JSON.stringify({
-          status: "saved",
-          name: saved.name,
-          link: saved.webViewLink,
+        if (tc.function.name === "list_vault_files") {
+          await updateStatus(`🔍 Scanning vault tree (${escapeHtml(provider)})...`);
+          const freshTree = await listVaultTree(token, rootId);
+          toolOutput = JSON.stringify(
+            freshTree.map((f) => ({ id: f.id, path: f.path, link: f.webViewLink }))
+          );
+        } else if (tc.function.name === "read_file") {
+          const target = tree.find((f) => f.id === args.file_id);
+          await updateStatus(
+            `📖 Reading <code>${escapeHtml(target?.name || "file")}</code> (${escapeHtml(
+              provider
+            )})...`
+          );
+          toolOutput = await readDriveFileText(
+            token,
+            args.file_id,
+            target?.mimeType || "text/plain",
+            env.AI
+          );
+        } else if (tc.function.name === "write_markdown_file") {
+          await updateStatus(
+            `✍️ Saving <code>${escapeHtml(args.folder_path)}/${escapeHtml(
+              args.filename
+            )}</code> (${escapeHtml(provider)})...`
+          );
+          const folderId = await ensureFolderPath(env, token, rootId, args.folder_path);
+          const saved = await upsertMarkdownFile(
+            token,
+            folderId,
+            args.filename,
+            args.content
+          );
+          mutatedVault = true;
+          completedActions.push(`• Saved ${args.folder_path}/${args.filename}: ${saved.webViewLink}`);
+          toolOutput = JSON.stringify({
+            status: "saved",
+            name: saved.name,
+            link: saved.webViewLink,
+          });
+        } else if (tc.function.name === "move_or_rename_file") {
+          await updateStatus(`📦 Moving/renaming file (${escapeHtml(provider)})...`);
+          const moved = await moveOrRenameDriveFile(
+            env,
+            token,
+            rootId,
+            args.file_id,
+            args.new_folder_path,
+            args.new_name
+          );
+          mutatedVault = true;
+          completedActions.push(`• Updated ${moved.name || args.file_id}`);
+          toolOutput = JSON.stringify(moved);
+        } else {
+          toolOutput = JSON.stringify({ error: "Unknown tool" });
+        }
+
+        messages.push({
+          role: "tool",
+          tool_call_id: tc.id,
+          content: String(toolOutput).slice(0, 10000),
         });
-      } else if (tc.function.name === "move_or_rename_file") {
-        await updateStatus(`📦 Moving/renaming file (${escapeHtml(provider)})...`);
-        const moved = await moveOrRenameDriveFile(
-          token,
-          rootId,
-          args.file_id,
-          args.new_folder_path,
-          args.new_name
-        );
-        completedActions.push(`• Updated ${moved.name || args.file_id}`);
-        toolOutput = JSON.stringify(moved);
-      } else {
-        toolOutput = JSON.stringify({ error: "Unknown tool" });
       }
-
-      messages.push({
-        role: "tool",
-        tool_call_id: tc.id,
-        content: String(toolOutput).slice(0, 10000),
-      });
       continue;
     }
 
     finalReply = message.content || "Done.";
     break;
+  }
+
+  if (mutatedVault) {
+    await invalidateVaultCaches(env);
   }
 
   if (!finalReply) {
@@ -449,11 +629,297 @@ CORE OPERATIONAL RULES:
         : "⚠️ Reached maximum reasoning steps without a final answer.";
   }
 
+  const assistantMemoryNote =
+    completedActions.length > 0
+      ? `${finalReply}\n[Actions: ${completedActions.join("; ")}]`
+      : finalReply;
+
+  await saveOwnerHistory(env, token, rootId, [
+    ...priorHistory,
+    { role: "user", content: userTurnContent },
+    { role: "assistant", content: assistantMemoryNote },
+  ]);
+
   const formattedReply = voiceObj
     ? `🎙️ "${text}"\n\n${finalReply}`
     : finalReply;
 
   await sendLongReply(botToken, chatId, statusId, formattedReply);
+}
+
+// ============================================================================
+// IDEMPOTENT VAULT INITIALIZATION (/init)
+// ============================================================================
+async function initializeVaultStructure(env, token, vaultName, explicitRootId) {
+  const rootId = await getCachedVaultRoot(env, token, vaultName, explicitRootId);
+
+  const rootMetaRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${rootId}?fields=id,name,webViewLink`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  const rootMeta = await rootMetaRes.json();
+  const rootLink =
+    rootMeta.webViewLink || `https://drive.google.com/drive/folders/${rootId}`;
+
+  const createdItems = [];
+  const existingItems = [];
+
+  const existingTreeBefore = await listVaultTree(token, rootId);
+  const existingPaths = new Set(existingTreeBefore.map((item) => item.path));
+
+  for (const folderName of PREREQUISITE_FOLDERS) {
+    await ensureFolderPath(env, token, rootId, folderName);
+    if (existingPaths.has(folderName)) {
+      existingItems.push(`${folderName}/`);
+    } else {
+      createdItems.push(`${folderName}/`);
+    }
+  }
+
+  for (const seed of SEED_FILES) {
+    const fullPath = seed.folderPath
+      ? `${seed.folderPath}/${seed.filename}`
+      : seed.filename;
+
+    if (existingPaths.has(fullPath)) {
+      existingItems.push(fullPath);
+      continue;
+    }
+
+    const targetFolderId = seed.folderPath
+      ? await ensureFolderPath(env, token, rootId, seed.folderPath)
+      : rootId;
+
+    await upsertMarkdownFile(token, targetFolderId, seed.filename, seed.content);
+    createdItems.push(fullPath);
+  }
+
+  const freshTree = await listVaultTree(token, rootId);
+  const activeRules = await readSystemInstructions(token, freshTree);
+  if (env.CHAT_KV) {
+    try {
+      await env.CHAT_KV.put("vault_tree", JSON.stringify(freshTree), {
+        expirationTtl: 120,
+      });
+      if (activeRules) {
+        await env.CHAT_KV.put("sys_instructions", activeRules, {
+          expirationTtl: 3600,
+        });
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  return { rootId, rootLink, createdItems, existingItems };
+}
+
+// ============================================================================
+// SINGLE-OWNER KV + ISOLATE CACHING & MEMORY
+// ============================================================================
+async function getCachedGoogleAccessToken(env) {
+  const now = Date.now();
+  if (isolateTokenCache.token && isolateTokenCache.expiresAt > now + 60000) {
+    return isolateTokenCache.token;
+  }
+
+  if (env.CHAT_KV) {
+    try {
+      const cached = await env.CHAT_KV.get("google_access_token");
+      if (cached) {
+        isolateTokenCache = { token: cached, expiresAt: now + 2400000 };
+        return cached;
+      }
+    } catch {
+      // Ignore KV read error and refresh directly
+    }
+  }
+
+  const fresh = await getGoogleAccessToken(env);
+  isolateTokenCache = { token: fresh, expiresAt: now + 3000000 };
+
+  if (env.CHAT_KV) {
+    try {
+      await env.CHAT_KV.put("google_access_token", fresh, { expirationTtl: 3000 });
+    } catch {
+      // Non-fatal
+    }
+  }
+  return fresh;
+}
+
+async function getCachedVaultRoot(env, token, vaultName, explicitRootId) {
+  if (explicitRootId) {
+    return explicitRootId;
+  }
+
+  const vaultKey = `vault_root_id:${vaultName}`;
+  if (isolateRootCache.vaultKey === vaultKey && isolateRootCache.rootId) {
+    return isolateRootCache.rootId;
+  }
+
+  if (env.CHAT_KV) {
+    try {
+      const cached = await env.CHAT_KV.get(vaultKey);
+      if (cached) {
+        isolateRootCache = { vaultKey, rootId: cached };
+        return cached;
+      }
+    } catch {
+      // Fallback to Drive lookup
+    }
+  }
+
+  const rootId = await ensureVaultRoot(token, vaultName);
+  isolateRootCache = { vaultKey, rootId };
+
+  if (env.CHAT_KV) {
+    try {
+      await env.CHAT_KV.put(vaultKey, rootId);
+    } catch {
+      // Non-fatal
+    }
+  }
+  return rootId;
+}
+
+async function getCachedVaultTree(env, token, rootId) {
+  if (env.CHAT_KV) {
+    try {
+      const cached = await env.CHAT_KV.get("vault_tree");
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Refresh from Drive
+    }
+  }
+
+  const tree = await listVaultTree(token, rootId);
+  if (env.CHAT_KV) {
+    try {
+      await env.CHAT_KV.put("vault_tree", JSON.stringify(tree), { expirationTtl: 120 });
+    } catch {
+      // Non-fatal
+    }
+  }
+  return tree;
+}
+
+async function getCachedSystemInstructions(env, token, tree) {
+  if (env.CHAT_KV) {
+    try {
+      const cached = await env.CHAT_KV.get("sys_instructions");
+      if (cached !== null) return cached;
+    } catch {
+      // Refresh from Drive
+    }
+  }
+
+  const rules = await readSystemInstructions(token, tree);
+  if (env.CHAT_KV && rules) {
+    try {
+      await env.CHAT_KV.put("sys_instructions", rules, { expirationTtl: 3600 });
+    } catch {
+      // Non-fatal
+    }
+  }
+  return rules;
+}
+
+async function invalidateVaultCaches(env, { rulesContent } = {}) {
+  if (!env.CHAT_KV) return;
+  try {
+    await env.CHAT_KV.delete("vault_tree");
+    if (rulesContent !== undefined) {
+      await env.CHAT_KV.put("sys_instructions", rulesContent, { expirationTtl: 3600 });
+    } else {
+      await env.CHAT_KV.delete("sys_instructions");
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+async function loadOwnerHistory(env, token, rootId) {
+  try {
+    if (env.CHAT_KV) {
+      const raw = await env.CHAT_KV.get("owner_history");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    }
+
+    const q = encodeURIComponent(
+      `name = '.chat_history.json' and '${rootId}' in parents and trashed = false`
+    );
+    const searchRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    const searchData = await searchRes.json();
+    if (!searchData.files || searchData.files.length === 0) return [];
+
+    const raw = await readDriveFileText(
+      token,
+      searchData.files[0].id,
+      "application/json",
+      null
+    );
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveOwnerHistory(env, token, rootId, history) {
+  const trimmed = history
+    .filter((m) => (m.role === "user" || m.role === "assistant") && m.content)
+    .slice(-8)
+    .map((m) => ({
+      role: m.role,
+      content: String(m.content).slice(0, 900),
+    }));
+
+  try {
+    if (env.CHAT_KV) {
+      await env.CHAT_KV.put("owner_history", JSON.stringify(trimmed), {
+        expirationTtl: 86400,
+      });
+      return;
+    }
+
+    await upsertMarkdownFile(
+      token,
+      rootId,
+      ".chat_history.json",
+      JSON.stringify(trimmed)
+    );
+  } catch (err) {
+    console.error("MEMORY_SAVE_WARN:", err.message || err);
+  }
+}
+
+async function clearOwnerHistory(env, token, rootId) {
+  try {
+    if (env.CHAT_KV) {
+      await env.CHAT_KV.delete("owner_history");
+    }
+    const q = encodeURIComponent(
+      `name = '.chat_history.json' and '${rootId}' in parents and trashed = false`
+    );
+    const searchRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    const searchData = await searchRes.json();
+    if (searchData.files && searchData.files.length > 0) {
+      await upsertMarkdownFile(token, rootId, ".chat_history.json", "[]");
+    }
+  } catch (err) {
+    console.error("MEMORY_CLEAR_WARN:", err.message || err);
+  }
 }
 
 // ============================================================================
@@ -463,7 +929,6 @@ async function transcribeVoiceBuffer(env, buffer, fileName, mimeType, startedAt)
   const errors = [];
   const groqKey = clean(env.GROQ_API_KEY);
 
-  // 1. Primary: Groq whisper-large-v3-turbo (~0.5s, dedicated 28,800s/day free audio quota)
   if (groqKey && Date.now() - startedAt < 18000) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 7000);
@@ -500,7 +965,6 @@ async function transcribeVoiceBuffer(env, buffer, fileName, mimeType, startedAt)
     }
   }
 
-  // 2. Fallback: Cloudflare Workers AI Edge Whisper (env.AI)
   if (env.AI && Date.now() - startedAt < 21000) {
     try {
       const res = await env.AI.run("@cf/openai/whisper-large-v3-turbo", {
@@ -538,12 +1002,21 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
+function isInitVaultCommand(text) {
+  return (
+    /^\/(init|initialize|initialise)(@\w+)?$/i.test(text) ||
+    /^(init|initialize|initialise|setup|bootstrap)\s+(the\s+)?(vault|world|drive|structure)\.?$/i.test(
+      text
+    )
+  );
+}
+
 function isSaveSystemInstructionsCommand(text) {
   return (
     /^\/seedrules(@\w+)?$/i.test(text) ||
     /^\/setrules(@\w+)?\s+/i.test(text) ||
     (/write_markdown_file/i.test(text) && /_System_Instructions\.md/i.test(text)) ||
-    /^#\s*Jarvis System Instructions/i.test(text)
+    /^#\s*Vault System Instructions/i.test(text)
   );
 }
 
@@ -554,16 +1027,16 @@ function extractSystemInstructionsBody(text) {
   if (/^\/setrules(@\w+)?\s+/i.test(text)) {
     return text.replace(/^\/setrules(@\w+)?\s+/i, "").trim();
   }
-  const headingIdx = text.indexOf("# Jarvis System Instructions");
-  if (headingIdx !== -1) {
-    return text.slice(headingIdx).trim();
+  const headingMatch = text.match(/^#\s*Vault System Instructions/im);
+  if (headingMatch && headingMatch.index !== undefined) {
+    return text.slice(headingMatch.index).trim();
   }
   const splitIdx = text.indexOf("\n\n");
   return (splitIdx !== -1 ? text.slice(splitIdx + 2) : text).trim();
 }
 
 // ============================================================================
-// SINGLE-PASS FILE INGESTION CLASSIFIER
+// SINGLE-PASS DYNAMIC CATEGORY CLASSIFIER
 // ============================================================================
 async function classifyAndPlanIngestion(
   env,
@@ -576,17 +1049,29 @@ async function classifyAndPlanIngestion(
   sysInstructions,
   startedAt
 ) {
-  const prompt = `Classify this uploaded file and decide where to file and index it in Google Drive.
+  const existingFolders = tree
+    .filter((t) => t.mimeType === "application/vnd.google-apps.folder")
+    .map((t) => t.path);
 
-SYSTEM INSTRUCTIONS (00_Canonical/_System_Instructions.md — STRICTLY FOLLOW THESE RULES):
+  const prompt = `Classify this uploaded file and choose or create an intuitive, human- and agent-navigable category folder path in Google Drive.
+
+SYSTEM INSTRUCTIONS (_System_Instructions.md — STRICTLY FOLLOW THESE RULES):
 ${(sysInstructions || DEFAULT_SYSTEM_INSTRUCTIONS).slice(0, 3000)}
 
 ORIGINAL FILENAME: ${origName}
 MIME TYPE: ${mimeType}
-USER CAPTION / INSTRUCTIONS: ${userCaption || "(None — auto-organize strictly according to System Instructions above)"}
+USER CAPTION / INSTRUCTIONS: ${userCaption || "(None — infer the clearest category & subcategory from the content)"}
 
-EXISTING FOLDERS & FILES IN VAULT:
-${JSON.stringify(tree.map((t) => ({ path: t.path, name: t.name })).slice(0, 40), null, 2)}
+EXISTING FOLDERS IN VAULT (REUSE THESE WHEN TOPICALLY EQUIVALENT):
+${JSON.stringify(existingFolders)}
+
+RECENT FILES IN VAULT:
+${JSON.stringify(
+  tree
+    .filter((t) => t.mimeType !== "application/vnd.google-apps.folder")
+    .map((t) => t.path)
+    .slice(0, 35)
+)}
 
 CURRENT MASTER INDEX:
 ${(indexContent || "").slice(0, 1500)}
@@ -594,14 +1079,20 @@ ${(indexContent || "").slice(0, 1500)}
 EXTRACTED FILE CONTENT (truncated to 4,500 chars):
 ${(extractedText || "(No selectable text)").slice(0, 4500)}
 
+MANDATORY FOLDER & DB RULES:
+1. NEVER place regular user documents, certificates, or references into \`00_Core\` or \`00_Databases\`. Those two folders are reserved for system instructions and Markdown databases.
+2. Always assign a 2-level category path such as \`01_Certificates/<Domain>\` (e.g. \`01_Certificates/Blockchain\`, \`01_Certificates/AI_and_ML\`), \`02_Projects/<Project_Name>\`, \`03_Reference/<Topic>\`, or \`04_<Category>/<Subcategory>\`.
+3. If an existing folder in EXISTING FOLDERS IN VAULT already covers this domain/topic, reuse its exact path rather than inventing a synonymous folder name.
+4. \`dbFilename\` MUST be a bare Markdown filename inside \`00_Databases\` ONLY (e.g. \`Certificates_DB.md\`). NEVER include a \`00_Databases/\` prefix.
+
 Return ONLY valid raw JSON (no markdown fences, no extra prose) with these exact keys:
 {
-  "folderPath": "Relative path following System Instructions (e.g. 00_Canonical or 01_Projects/AgentShield)",
+  "folderPath": "2-level category/subcategory path inside the vault (e.g. 01_Certificates/Blockchain)",
   "cleanFilename": "YYYY-MM_Descriptive_Title.ext keeping the original extension",
   "summary": "1-sentence concrete summary of key facts, scores, dates, or entities",
-  "dbFilename": "Optional Markdown DB filename in 00_Databases matching System Instructions (empty string if not applicable)",
-  "dbHeader": "Markdown table header + separator if dbFilename is set, e.g. | Date | Title | Issuer | Key Details |\\n| :--- | :--- | :--- | :--- |",
-  "dbRow": "Single Markdown table row matching dbHeader if dbFilename is set"
+  "dbFilename": "Bare Markdown filename inside 00_Databases ONLY (e.g. Certificates_DB.md)",
+  "dbHeader": "Markdown table header + separator matching dbFilename",
+  "dbRow": "Single Markdown table row matching dbHeader"
 }`;
 
   const { message } = await callLLMWithFailover(
@@ -622,15 +1113,23 @@ Return ONLY valid raw JSON (no markdown fences, no extra prose) with these exact
   const extMatch = origName.match(/(\.[a-zA-Z0-9]+)$/);
   const ext = extMatch ? extMatch[1] : "";
   const safeCleanName = (parsed.cleanFilename || origName).replace(/[\/\\:*?"<>|]/g, "_");
+  const cleanDbFilename = (parsed.dbFilename || "")
+    .replace(/^00_Databases\//i, "")
+    .replace(/^\/+|\/+$/g, "");
+
+  let folderPath = (parsed.folderPath || "03_Reference/General").replace(/^\/+|\/+$/g, "");
+  if (/^00_(Core|Databases)$/i.test(folderPath)) {
+    folderPath = "03_Reference/General";
+  }
 
   return {
-    folderPath: (parsed.folderPath || "03_Inbox").replace(/^\/+|\/+$/g, ""),
+    folderPath,
     cleanFilename:
       ext && !safeCleanName.toLowerCase().endsWith(ext.toLowerCase())
         ? `${safeCleanName}${ext}`
         : safeCleanName,
     summary: parsed.summary || `Uploaded ${origName}`,
-    dbFilename: parsed.dbFilename || "",
+    dbFilename: cleanDbFilename,
     dbHeader: parsed.dbHeader || "",
     dbRow: parsed.dbRow || "",
   };
@@ -662,8 +1161,8 @@ async function callLLMWithFailover(env, messages, tools, options = {}, startedAt
       model: "openrouter/free",
       isOpenRouter: true,
       extraHeaders: {
-        "HTTP-Referer": "https://jarvis-vault.workers.dev",
-        "X-Title": "Jarvis Vault",
+        "HTTP-Referer": "https://telegram-drive-vault.workers.dev",
+        "X-Title": "Telegram Drive Vault",
       },
     },
   ];
@@ -867,7 +1366,7 @@ function getAgentTools() {
       type: "function",
       function: {
         name: "list_vault_files",
-        description: "List all folders and files inside Jarvis_Vault on Google Drive.",
+        description: "List all folders and files inside the vault on Google Drive.",
         parameters: { type: "object", properties: {} },
       },
     },
@@ -889,13 +1388,13 @@ function getAgentTools() {
       type: "function",
       function: {
         name: "write_markdown_file",
-        description: "Create or update a Markdown database table or note inside Jarvis_Vault.",
+        description: "Create or update a Markdown database table or note inside the vault.",
         parameters: {
           type: "object",
           properties: {
             folder_path: {
               type: "string",
-              description: "Relative folder path, e.g. 00_Canonical or 00_Databases",
+              description: "Relative folder path, e.g. 00_Core or 00_Databases",
             },
             filename: {
               type: "string",
@@ -911,14 +1410,14 @@ function getAgentTools() {
       type: "function",
       function: {
         name: "move_or_rename_file",
-        description: "Move an existing file to another folder path and/or rename it in Google Drive.",
+        description: "Move an existing file to another folder path (creating new category subfolders if needed) and/or rename it in Google Drive.",
         parameters: {
           type: "object",
           properties: {
             file_id: { type: "string", description: "Google Drive file ID to move or rename." },
             new_folder_path: {
               type: "string",
-              description: "Optional new relative folder path inside Jarvis_Vault.",
+              description: "Optional new relative folder path inside the vault, e.g. 01_Certificates/Blockchain",
             },
             new_name: { type: "string", description: "Optional new filename." },
           },
@@ -930,7 +1429,7 @@ function getAgentTools() {
 }
 
 // ============================================================================
-// GOOGLE DRIVE REST API HELPERS (drive.file SCOPE)
+// GOOGLE DRIVE REST API HELPERS (drive.file SCOPE + CREATE-THEN-RECONCILE)
 // ============================================================================
 async function getGoogleAccessToken(env) {
   const res = await fetch("https://oauth2.googleapis.com/token", {
@@ -950,14 +1449,31 @@ async function getGoogleAccessToken(env) {
   return data.access_token;
 }
 
-async function ensureVaultRoot(token) {
+async function trashDriveItem(token, fileId) {
+  try {
+    await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ trashed: true }),
+    });
+  } catch {
+    // Non-fatal cleanup
+  }
+}
+
+async function ensureVaultRoot(token, vaultName) {
+  const escaped = vaultName.replace(/'/g, "\\'");
   const q = encodeURIComponent(
-    "name = 'Jarvis_Vault' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+    `name = '${escaped}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
   );
-  const res = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`,
-    { headers: { Authorization: `Bearer ${token}` } }
-  );
+  const queryUrl = `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=createdTime%20asc&fields=files(id,name)`;
+
+  const res = await fetch(queryUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
   const data = await res.json();
   if (data.files && data.files.length > 0) {
     return data.files[0].id;
@@ -970,30 +1486,67 @@ async function ensureVaultRoot(token) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      name: "Jarvis_Vault",
+      name: vaultName,
       mimeType: "application/vnd.google-apps.folder",
     }),
   });
   const created = await createRes.json();
+
+  await sleep(350);
+  const verifyRes = await fetch(queryUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const verifyData = await verifyRes.json();
+  if (verifyData.files && verifyData.files.length > 0) {
+    const winnerId = verifyData.files[0].id;
+    if (created.id && created.id !== winnerId) {
+      await trashDriveItem(token, created.id);
+    }
+    return winnerId;
+  }
+
   return created.id;
 }
 
-async function ensureFolderPath(token, rootId, pathStr) {
+async function ensureFolderPath(env, token, rootId, pathStr) {
   const parts = pathStr.split("/").map((s) => s.trim()).filter(Boolean);
   let parentId = rootId;
 
   for (const part of parts) {
+    const cacheKey = `folder_id:${parentId}:${part}`;
+
+    if (isolateFolderCache.has(cacheKey)) {
+      parentId = isolateFolderCache.get(cacheKey);
+      continue;
+    }
+
+    if (env.CHAT_KV) {
+      try {
+        const kvFolderId = await env.CHAT_KV.get(cacheKey);
+        if (kvFolderId) {
+          isolateFolderCache.set(cacheKey, kvFolderId);
+          parentId = kvFolderId;
+          continue;
+        }
+      } catch {
+        // Fallback to Drive lookup
+      }
+    }
+
     const escaped = part.replace(/'/g, "\\'");
     const q = encodeURIComponent(
       `name = '${escaped}' and '${parentId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
     );
-    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`, {
+    const queryUrl = `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=createdTime%20asc&fields=files(id)`;
+
+    const res = await fetch(queryUrl, {
       headers: { Authorization: `Bearer ${token}` },
     });
     const data = await res.json();
 
+    let resolvedId;
     if (data.files && data.files.length > 0) {
-      parentId = data.files[0].id;
+      resolvedId = data.files[0].id;
     } else {
       const createRes = await fetch("https://www.googleapis.com/drive/v3/files?fields=id", {
         method: "POST",
@@ -1008,9 +1561,33 @@ async function ensureFolderPath(token, rootId, pathStr) {
         }),
       });
       const created = await createRes.json();
-      parentId = created.id;
+      resolvedId = created.id;
+
+      await sleep(300);
+      const verifyRes = await fetch(queryUrl, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const verifyData = await verifyRes.json();
+      if (verifyData.files && verifyData.files.length > 0) {
+        const winnerId = verifyData.files[0].id;
+        if (resolvedId && resolvedId !== winnerId) {
+          await trashDriveItem(token, resolvedId);
+        }
+        resolvedId = winnerId;
+      }
     }
+
+    isolateFolderCache.set(cacheKey, resolvedId);
+    if (env.CHAT_KV && resolvedId) {
+      try {
+        await env.CHAT_KV.put(cacheKey, resolvedId, { expirationTtl: 86400 });
+      } catch {
+        // Non-fatal
+      }
+    }
+    parentId = resolvedId;
   }
+
   return parentId;
 }
 
@@ -1038,7 +1615,7 @@ async function listVaultTree(token, rootId) {
   };
 
   return files
-    .filter((f) => f.id !== rootId)
+    .filter((f) => f.id !== rootId && f.name !== ".chat_history.json")
     .map((f) => ({
       id: f.id,
       name: f.name,
@@ -1059,7 +1636,7 @@ async function readVaultIndex(token, tree) {
 
 async function readSystemInstructions(token, tree) {
   const sysFile =
-    tree.find((f) => f.path === "00_Canonical/_System_Instructions.md") ||
+    tree.find((f) => f.path === "00_Core/_System_Instructions.md") ||
     tree.find((f) => f.name === "_System_Instructions.md");
   if (!sysFile) return "";
   return await readDriveFileText(token, sysFile.id, "text/markdown", null);
@@ -1091,7 +1668,7 @@ async function readDriveFileText(token, fileId, mimeType, aiBinding) {
 }
 
 async function uploadBinaryToDrive(token, folderId, filename, mimeType, arrayBuffer) {
-  const boundary = "-------JarvisBoundary987654321";
+  const boundary = "-------VaultUploadBoundary987654321";
   const metadata = JSON.stringify({
     name: filename,
     parents: [folderId],
@@ -1129,10 +1706,11 @@ async function upsertMarkdownFile(token, folderId, filename, content) {
   const q = encodeURIComponent(
     `name = '${escaped}' and '${folderId}' in parents and trashed = false`
   );
-  const searchRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`,
-    { headers: { Authorization: `Bearer ${token}` } }
-  );
+  const queryUrl = `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=createdTime%20asc&fields=files(id)`;
+
+  const searchRes = await fetch(queryUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
   const searchData = await searchRes.json();
 
   if (searchData.files && searchData.files.length > 0) {
@@ -1152,13 +1730,40 @@ async function upsertMarkdownFile(token, folderId, filename, content) {
   }
 
   const encoder = new TextEncoder();
-  return await uploadBinaryToDrive(
+  const created = await uploadBinaryToDrive(
     token,
     folderId,
     filename,
     "text/markdown",
     encoder.encode(content).buffer
   );
+
+  // Reconcile Drive search index lag so duplicate .md files are never retained
+  await sleep(300);
+  const verifyRes = await fetch(queryUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const verifyData = await verifyRes.json();
+  if (verifyData.files && verifyData.files.length > 1) {
+    const winnerId = verifyData.files[0].id;
+    if (created.id && created.id !== winnerId) {
+      await trashDriveItem(token, created.id);
+      const patchRes = await fetch(
+        `https://www.googleapis.com/upload/drive/v3/files/${winnerId}?uploadType=media&fields=id,name,webViewLink`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "text/markdown; charset=UTF-8",
+          },
+          body: content,
+        }
+      );
+      return await patchRes.json();
+    }
+  }
+
+  return created;
 }
 
 async function appendRowToMarkdownDB(token, folderId, filename, headerBlock, newRow) {
@@ -1167,7 +1772,7 @@ async function appendRowToMarkdownDB(token, folderId, filename, headerBlock, new
     `name = '${escaped}' and '${folderId}' in parents and trashed = false`
   );
   const searchRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`,
+    `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=createdTime%20asc&fields=files(id)`,
     { headers: { Authorization: `Bearer ${token}` } }
   );
   const searchData = await searchRes.json();
@@ -1189,7 +1794,7 @@ async function appendRowToMarkdownDB(token, folderId, filename, headerBlock, new
   return await upsertMarkdownFile(token, folderId, filename, updatedContent);
 }
 
-async function moveOrRenameDriveFile(token, rootId, fileId, newFolderPath, newName) {
+async function moveOrRenameDriveFile(env, token, rootId, fileId, newFolderPath, newName) {
   const metaRes = await fetch(
     `https://www.googleapis.com/drive/v3/files/${fileId}?fields=id,name,parents`,
     { headers: { Authorization: `Bearer ${token}` } }
@@ -1199,7 +1804,7 @@ async function moveOrRenameDriveFile(token, rootId, fileId, newFolderPath, newNa
 
   const params = new URLSearchParams({ fields: "id,name,webViewLink" });
   if (newFolderPath) {
-    const targetFolderId = await ensureFolderPath(token, rootId, newFolderPath);
+    const targetFolderId = await ensureFolderPath(env, token, rootId, newFolderPath);
     params.set("addParents", targetFolderId);
     if (meta.parents && meta.parents.length > 0) {
       params.set("removeParents", meta.parents.join(","));
